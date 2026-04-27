@@ -54,11 +54,15 @@ def get_paattari_menu(day_of_week=0):
     tree = html.fromstring(page.content)
     lunch_heading = tree.xpath("//*[starts-with(text(), 'LOUNASLISTA')]")[0]
     menu_div = lunch_heading.xpath("ancestor::div[1]")[0]
-    menu_block = [x.text_content() for x in menu_div]
+
+    # Päättäri exposes lunch content as a flat stream of text nodes, so normalize
+    # whitespace here before rebuilding the day sections
+    menu_block = [' '.join(x.text_content().replace('\xa0', ' ').split()) for x in menu_div]
 
     day_names = ['MAANANTAI', 'TIISTAI', 'KESKIVIIKKO', 'TORSTAI', 'PERJANTAI']
     current_day = day_names[min(max(day_of_week, 0), 4)]
     end_tokens = {'HINNAT', 'AUKIOLOAJAT'}
+    not_available = E.DIV(E.P(E.B(current_day)), E.P(E.B('Not available')))
     sections = {}
     for idx, line in enumerate(menu_block):
         if not is_day_header(line):
@@ -71,7 +75,13 @@ def get_paattari_menu(day_of_week=0):
             upper_next = next_line.upper()
             if is_day_header(next_line) or any(upper_next.startswith(token) for token in end_tokens):
                 break
-            if next_line == '\xa0':
+            if not next_line:
+                continue
+            # Some dishes are split across text nodes and the continuation starts
+            # with '&', so merge it into the previous item instead of creating a
+            # stray bullet like '& katsukastiketta'.
+            if next_line.startswith('&') and section_items:
+                section_items[-1] = f"{section_items[-1]} {next_line}"
                 continue
             section_items.append(next_line)
 
@@ -79,17 +89,11 @@ def get_paattari_menu(day_of_week=0):
             sections[day_key] = (line, section_items)
 
     if not sections:
-        return E.DIV(
-            E.P(E.B(current_day)),
-            E.P(E.B('Not available'))
-        )
+        return not_available
 
     selected = sections.get(current_day)
     if selected is None:
-        return E.DIV(
-            E.P(E.B(current_day)),
-            E.P(E.B('Not available'))
-        )
+        return not_available
     day_title, items = selected
 
     return E.DIV(E.P(E.B(day_title)), E.UL(*[E.LI(item) for item in items]))
